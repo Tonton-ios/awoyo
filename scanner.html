@@ -1,0 +1,1719 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>CONTRÔLE ACCÈS — SCANNER</title>
+
+<!-- Supabase SDK -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- QR Scanner -->
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+<style>
+  /* ══════════════════════════════════════════════
+     DESIGN: Industrial Security Terminal
+     Palette: Noir profond + Vert néon + Rouge alert
+  ══════════════════════════════════════════════ */
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@300;600;800&display=swap');
+
+  :root {
+    --black:       #07080d;
+    --dark:        #10131f;
+    --panel:       rgba(255, 255, 255, 0.08);
+    --panel-strong:rgba(255, 255, 255, 0.13);
+    --border:      rgba(255, 255, 255, 0.14);
+    --green:       #22e58f;
+    --green-dim:   #17c87b;
+    --green-glow:  rgba(34, 229, 143, 0.16);
+    --red:         #ff496d;
+    --red-dim:     #d93455;
+    --red-glow:    rgba(255, 73, 109, 0.17);
+    --amber:       #ffd166;
+    --amber-glow:  rgba(255, 209, 102, 0.16);
+    --cyan:        #2ee6d6;
+    --blue:        #4b7dff;
+    --text:        #f5f7fb;
+    --text-dim:    rgba(245,247,251,0.58);
+    --mono:        'Share Tech Mono', monospace;
+    --cond:        'Barlow Condensed', sans-serif;
+    --shadow:      0 20px 54px rgba(0,0,0,0.32);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    height: 100%;
+    background:
+      linear-gradient(120deg, rgba(255, 73, 109, 0.12), transparent 30%),
+      linear-gradient(245deg, rgba(46, 230, 214, 0.12), transparent 34%),
+      linear-gradient(145deg, #07080d 0%, #11131d 52%, #07101a 100%);
+    color: var(--text);
+    font-family: var(--cond);
+    overflow-x: hidden;
+    width: 100%;
+  }
+
+  /* ── SCAN LINES OVERLAY ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0; z-index: 999; pointer-events: none;
+    background:
+      linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px),
+      repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px);
+    background-size: 42px 42px, 42px 42px, auto;
+    opacity: .85;
+  }
+
+  /* ── HEADER ── */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    background: rgba(7,8,13,.76);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(18px);
+  }
+
+  .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+  .logo-icon {
+    width: 40px; height: 40px;
+    border: 1px solid rgba(255,209,102,.42);
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,209,102,.1);
+    color: var(--amber);
+    font-family: var(--mono);
+    font-size: 17px;
+    font-weight: 800;
+    box-shadow: 0 16px 32px rgba(0,0,0,.18);
+  }
+
+  .header h1 {
+    font-family: var(--cond);
+    font-weight: 800;
+    font-size: 18px;
+    letter-spacing: 0.1em;
+    color: #fff;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .header h1 span { color: var(--green); }
+
+  .status-pill {
+    display: flex; align-items: center; gap: 6px;
+    padding: 5px 11px;
+    border-radius: 20px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid;
+    transition: all 0.3s;
+    white-space: nowrap;
+  }
+
+  .status-pill.online  { border-color: var(--green); color: var(--green); background: var(--green-glow); }
+  .status-pill.offline { border-color: var(--amber); color: var(--amber); background: var(--amber-glow); }
+
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    animation: pulse 2s infinite;
+  }
+  .online  .status-dot { background: var(--green); }
+  .offline .status-dot { background: var(--amber); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; } 50% { opacity: 0.4; }
+  }
+
+  /* ── STATS BAR ── */
+  .stats-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    width: min(100% - 28px, 760px);
+    margin: 14px auto 0;
+    background: transparent;
+    border-bottom: 0;
+  }
+
+  .stat-box {
+    background: linear-gradient(145deg, var(--panel-strong), rgba(255,255,255,.045));
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 12px;
+    text-align: center;
+    box-shadow: 0 14px 34px rgba(0,0,0,.18);
+  }
+
+  .stat-label {
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 3px;
+  }
+
+  .stat-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--green);
+    line-height: 1;
+    text-shadow: 0 0 12px var(--green-glow);
+  }
+
+  /* ── MAIN CONTENT ── */
+  .main {
+    width: min(100%, 790px);
+    margin: 0 auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ── SCANNER CARD ── */
+  .scanner-card {
+    background: linear-gradient(145deg, var(--panel-strong), rgba(255,255,255,.045));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(20px);
+  }
+
+  .card-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .card-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  /* ── QR VIEWPORT ── */
+  #qr-reader {
+    position: relative;
+    background: #000;
+    min-height: 310px;
+    isolation: isolate;
+  }
+
+  #qr-reader::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgba(0,0,0,.08), rgba(0,0,0,.42)),
+      repeating-linear-gradient(90deg, transparent 0 22px, rgba(46,230,214,.05) 22px 23px);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  #qr-reader video { width: 100% !important; max-height: 430px; object-fit: cover; display: block; }
+
+  /* Remove default html5-qrcode UI clutter */
+  #qr-reader > div { border: none !important; }
+  #qr-reader__scan_region { border: none !important; }
+  #qr-reader__dashboard { display: none !important; }
+  #qr-reader__status_span { display: none !important; }
+
+  .scan-overlay {
+    position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .scan-frame {
+    width: 210px; height: 210px;
+    position: relative;
+    border: 1px solid rgba(34,229,143,.18);
+    background: rgba(34,229,143,.025);
+  }
+
+  .scan-frame::before, .scan-frame::after,
+  .scan-frame > span::before, .scan-frame > span::after {
+    content: '';
+    position: absolute;
+    width: 34px; height: 34px;
+    border-color: var(--green);
+    border-style: solid;
+  }
+
+  .scan-frame::before  { top: -1px; left: -1px;  border-width: 3px 0 0 3px; }
+  .scan-frame::after   { top: -1px; right: -1px; border-width: 3px 3px 0 0; }
+  .scan-frame > span::before { bottom: -1px; left: -1px;  border-width: 0 0 3px 3px; }
+  .scan-frame > span::after  { bottom: -1px; right: -1px; border-width: 0 3px 3px 0; }
+
+  .scan-line {
+    position: absolute;
+    left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--green), transparent);
+    animation: scanline 2.5s ease-in-out infinite;
+    box-shadow: 0 0 8px var(--green);
+    top: 0;
+  }
+
+  @keyframes scanline {
+    0%   { top: 8px; opacity: 0; }
+    10%  { opacity: 1; }
+    90%  { opacity: 1; }
+    100% { top: 198px; opacity: 0; }
+  }
+
+  .scanner-hint {
+    padding: 12px 16px 0;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .04em;
+    text-align: center;
+    min-height: 28px;
+  }
+
+  /* ── SCANNER CONTROLS ── */
+  .scanner-controls { padding: 14px 16px 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    flex: 1 1 calc(50% - 8px);
+    padding: 12px 8px;
+    border: 1px solid;
+    border-radius: 12px;
+    font-family: var(--cond);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.15s;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: 0;
+  }
+
+  .btn-start  { background: var(--green); border-color: var(--green); color: #07100c; }
+  .btn-stop   { background: var(--red-glow);   border-color: var(--red);   color: var(--red);   }
+  .btn-manual { background: rgba(255,255,255,.055); border-color: var(--border); color: var(--text); }
+
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ── RESULT PANEL ── */
+  .result-panel {
+    padding: 18px 16px;
+    border-top: 1px solid var(--border);
+    min-height: 100px;
+    transition: all 0.3s;
+  }
+
+  .result-panel.hidden { display: none; }
+
+  .result-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .result-icon {
+    width: 56px; height: 56px;
+    border-radius: 16px;
+    border: 2px solid;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 24px;
+    flex-shrink: 0;
+  }
+
+  .result-icon.valid    { border-color: var(--green); background: var(--green-glow); box-shadow: 0 0 20px var(--green-glow); }
+  .result-icon.invalid  { border-color: var(--red);   background: var(--red-glow);   box-shadow: 0 0 20px var(--red-glow); }
+  .result-icon.duplicate { border-color: var(--amber); background: var(--amber-glow); box-shadow: 0 0 20px var(--amber-glow); }
+
+  .result-text-wrap {}
+
+  .result-label {
+    font-family: var(--cond);
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    line-height: 1;
+    margin-bottom: 3px;
+  }
+
+  .result-label.valid    { color: var(--green); }
+  .result-label.invalid  { color: var(--red); }
+  .result-label.duplicate { color: var(--amber); }
+
+  .result-detail {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+
+  /* ── OFFLINE QUEUE ── */
+  .queue-card {
+    background: linear-gradient(145deg, rgba(255,209,102,.13), rgba(255,255,255,.045));
+    border: 1px solid rgba(255,209,102,.45);
+    border-radius: 16px;
+    padding: 14px 16px;
+    display: none;
+  }
+
+  .queue-card.visible { display: block; }
+
+  .queue-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .queue-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--amber);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .queue-badge {
+    background: var(--amber);
+    color: #000;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 10px;
+  }
+
+  .queue-info {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    line-height: 1.6;
+  }
+
+  .btn-sync {
+    margin-top: 10px;
+    width: 100%;
+    padding: 10px;
+    background: var(--amber-glow);
+    border: 1px solid var(--amber);
+    border-radius: 12px;
+    color: var(--amber);
+    font-family: var(--cond);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  /* ── SCANS LOG ── */
+  .log-card {
+    background: linear-gradient(145deg, var(--panel-strong), rgba(255,255,255,.045));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 18px 42px rgba(0,0,0,.18);
+    backdrop-filter: blur(18px);
+  }
+
+  .log-list { max-height: 300px; overflow-y: auto; }
+
+  .log-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    animation: slideIn 0.2s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .log-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  }
+  .log-dot.valid    { background: var(--green); }
+  .log-dot.duplicate { background: var(--amber); }
+  .log-dot.invalid  { background: var(--red); }
+
+  .log-bracelet {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    flex: 1;
+  }
+
+  .log-time {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  /* ── STAFF LOGIN MODAL ── */
+  .modal-overlay {
+    position: fixed; inset: 0; z-index: 1000;
+    background:
+      linear-gradient(120deg, rgba(255,73,109,.12), transparent 30%),
+      linear-gradient(245deg, rgba(46,230,214,.12), transparent 34%),
+      rgba(7, 8, 13, 0.94);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+
+  .modal-overlay.hidden { display: none; }
+
+  .modal {
+    background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(255,255,255,.045));
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 28px 24px;
+    width: 100%; max-width: 340px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px);
+  }
+
+  .modal-logo {
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 16px;
+    border: 1px solid rgba(255,209,102,.42);
+    border-radius: 16px;
+    color: var(--amber);
+    background: rgba(255,209,102,.1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 22px;
+    font-weight: 800;
+  }
+
+  .modal h2 {
+    text-align: center;
+    font-family: var(--cond);
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #fff;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .modal p {
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 24px;
+  }
+
+  .form-group { margin-bottom: 14px; }
+
+  .form-label {
+    display: block;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .form-input {
+    width: 100%;
+    background: var(--dark);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .form-input:focus { border-color: var(--green); }
+
+  .btn-login {
+    width: 100%;
+    padding: 14px;
+    background: var(--green);
+    border: none;
+    border-radius: 12px;
+    color: #000;
+    font-family: var(--cond);
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    margin-top: 8px;
+    transition: all 0.15s;
+  }
+
+  .btn-login:hover  { background: var(--green-dim); }
+  .btn-login:active { transform: scale(0.98); }
+
+  .error-msg {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--red);
+    text-align: center;
+    margin-top: 10px;
+    min-height: 16px;
+  }
+
+  /* ── FLASHER ANIMATION ── */
+  @keyframes flash-green {
+    0%, 100% { background: var(--black); }
+    50% { background: rgba(0, 255, 136, 0.05); }
+  }
+
+  @keyframes flash-red {
+    0%, 100% { background: var(--black); }
+    20%, 60% { background: rgba(255, 34, 68, 0.08); }
+    40%, 80% { background: var(--black); }
+  }
+
+  body.flash-valid   { animation: flash-green 0.5s; }
+  body.flash-invalid { animation: flash-red 0.6s; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: var(--dark); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  @media (max-width: 420px) {
+    .header {
+      padding: 10px 12px;
+      gap: 8px;
+    }
+
+    .logo-icon {
+      width: 28px;
+      height: 28px;
+      font-size: 14px;
+    }
+
+    .header h1 {
+      font-size: 16px;
+      letter-spacing: 0.06em;
+    }
+
+    .status-pill {
+      padding: 4px 8px;
+      font-size: 10px;
+    }
+
+    .stats-bar {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .stat-box {
+      padding: 7px 6px;
+    }
+
+    .stat-label {
+      font-size: 8px;
+      letter-spacing: 0.04em;
+    }
+
+    .stat-value {
+      font-size: 18px;
+    }
+
+    .main {
+      padding: 10px;
+      gap: 10px;
+    }
+
+    #qr-reader {
+      min-height: 220px;
+    }
+
+    #qr-reader video {
+      max-height: 260px;
+    }
+
+    .scan-frame {
+      width: 160px;
+      height: 160px;
+    }
+
+    @keyframes scanline {
+      0%   { top: 8px; opacity: 0; }
+      10%  { opacity: 1; }
+      90%  { opacity: 1; }
+      100% { top: 152px; opacity: 0; }
+    }
+
+    .scanner-controls {
+      padding: 10px;
+      grid-template-columns: 1fr 1fr;
+      display: grid;
+    }
+
+    .btn {
+      flex: none;
+      min-height: 44px;
+      padding: 11px 6px;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+    }
+
+    .btn-manual {
+      grid-column: 1 / -1;
+    }
+
+    .result-status {
+      align-items: flex-start;
+    }
+
+    .result-icon {
+      width: 46px;
+      height: 46px;
+      font-size: 21px;
+    }
+
+    .result-label {
+      font-size: 20px;
+    }
+
+    .card-header,
+    .queue-header {
+      gap: 8px;
+    }
+  }
+
+  @media (max-width: 340px) {
+    .header h1 {
+      font-size: 14px;
+    }
+
+    .status-pill {
+      font-size: 9px;
+    }
+
+    .btn {
+      font-size: 12px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── LOGIN MODAL ── -->
+<div class="modal-overlay" id="loginModal">
+  <div class="modal">
+    <div class="modal-logo">A</div>
+    <h2>Contrôle <span style="color:var(--green)">Accès</span></h2>
+    <p>STAFF AUTORISÉ UNIQUEMENT</p>
+
+    <div class="form-group">
+      <label class="form-label">Email staff</label>
+      <input type="email" class="form-input" id="loginEmail" placeholder="staff@event.com" autocomplete="email">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Mot de passe</label>
+      <input type="password" class="form-input" id="loginPassword" placeholder="••••••••" autocomplete="current-password">
+    </div>
+    <button class="btn-login" id="loginBtn" type="button">CONNEXION</button>
+    <div class="error-msg" id="loginError"></div>
+  </div>
+</div>
+
+<!-- ── HEADER ── -->
+<div class="header">
+  <div class="header-left">
+    <div class="logo-icon">A</div>
+    <h1>AWOYO <span>SCAN</span></h1>
+  </div>
+  <div class="status-pill online" id="statusPill">
+    <div class="status-dot"></div>
+    <span id="statusText">EN LIGNE</span>
+  </div>
+</div>
+
+<!-- ── STATS BAR ── -->
+<div class="stats-bar">
+  <div class="stat-box">
+    <div class="stat-label">SCANNÉS</div>
+    <div class="stat-value" id="statScanned">—</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">RESTANTS</div>
+    <div class="stat-value" id="statRemaining">—</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">TAUX</div>
+    <div class="stat-value" id="statRate">—</div>
+  </div>
+</div>
+
+<!-- ── MAIN ── -->
+<div class="main">
+
+  <!-- Scanner Card -->
+  <div class="scanner-card">
+    <div class="card-header">
+      <span class="card-title">// SCANNER QR</span>
+      <span id="staffBadge" style="font-family:var(--mono);font-size:10px;color:var(--text-dim)">NON CONNECTÉ</span>
+    </div>
+
+    <div id="qr-reader">
+      <div class="scan-overlay">
+        <div class="scan-frame">
+          <span></span>
+          <div class="scan-line"></div>
+        </div>
+      </div>
+    </div>
+    <div class="scanner-hint" id="scannerHint">Appuyez sur demarrer, puis placez le QR code bien net dans le cadre.</div>
+
+    <div class="scanner-controls">
+      <button class="btn btn-start" id="btnStart" onclick="startScanner()">DÉMARRER</button>
+      <button class="btn btn-stop"  id="btnStop"  onclick="stopScanner()" disabled>STOP</button>
+      <button class="btn btn-manual" id="btnSwitchCamera" onclick="switchCamera()">CAMÉRA</button>
+      <button class="btn btn-manual" onclick="document.getElementById('qrImageInput').click()">PHOTO QR</button>
+      <button class="btn btn-manual" onclick="showManualInput()">MANUEL</button>
+      <input type="file" id="qrImageInput" accept="image/*" capture="environment" hidden onchange="scanQrImageFile(event)">
+    </div>
+
+    <!-- Résultat -->
+    <div class="result-panel hidden" id="resultPanel">
+      <div class="result-status">
+        <div class="result-icon" id="resultIcon"></div>
+        <div class="result-text-wrap">
+          <div class="result-label" id="resultLabel"></div>
+          <div class="result-detail" id="resultDetail"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- File hors-ligne -->
+  <div class="queue-card" id="queueCard">
+    <div class="queue-header">
+      <span class="queue-title">FILE HORS-LIGNE</span>
+      <span class="queue-badge" id="queueCount">0</span>
+    </div>
+    <div class="queue-info" id="queueInfo">Scans en attente de synchronisation</div>
+    <button class="btn-sync" onclick="syncOfflineQueue()">SYNCHRONISER MAINTENANT</button>
+  </div>
+
+  <!-- Log récent -->
+  <div class="log-card">
+    <div class="card-header">
+      <span class="card-title">// HISTORIQUE COMPLET</span>
+      <span id="logCount" style="font-family:var(--mono);font-size:10px;color:var(--text-dim)">0 scans</span>
+    </div>
+    <div class="log-list" id="logList">
+      <div style="padding:20px;text-align:center;font-family:var(--mono);font-size:11px;color:var(--text-dim)">
+        Aucun scan effectué
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  CONFIGURATION — Remplacer par vos vraies valeurs
+// ═══════════════════════════════════════════════════════════
+const CONFIG = {
+  SUPABASE_URL: 'https://kjvjqqauterqygljmczv.supabase.co',
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtqdmpxcWF1dGVycXlnbGptY3p2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc4MTA2MTcsImV4cCI6MjA5MzM4NjYxN30.XNRGexQThVi_mXlGdZNk5KOmX0PPBcmJHcMFBaczJL4',
+  SCAN_COOLDOWN_MS: 1200,   // Délai anti-double-scan (ms)
+  SAME_QR_IGNORE_MS: 2000,   // Délai réduit pour enchaîner les scans
+  RETRY_ATTEMPTS: 3,         // Tentatives réseau avant mode dégradé
+  RETRY_DELAY_MS: 800,       // Délai entre tentatives
+  LIVE_REFRESH_MS: 1000,      // Données live scanner
+  LOG_PAGE_SIZE: 1000,
+  MAX_LOG_ROWS: 10000,
+};
+
+/* Regex assouplie pour accepter les codes courts d'urgence (8-15 chars) ou le format standard */
+/* Acceptation totale pour l'événement */
+const BRACELET_TOKEN_REGEX = /.+/;
+
+// ═══════════════════════════════════════════════════════════
+//  ÉTAT GLOBAL
+// ═══════════════════════════════════════════════════════════
+let supabaseClient = null;
+let cameraStream = null;
+let scanLoopId = null;
+let scanCanvas = null;
+let scanContext = null;
+let qrDetector = null;
+let selectedFacingMode = 'environment';
+let frameCounter = 0;
+let isScanning = false;
+let currentUser = null;
+let staffId = null;
+let lastScanTime = 0;
+let lastTokenValue = '';
+let lastTokenSeenAt = 0;
+let isOnline = navigator.onLine;
+let offlineQueue = loadOfflineQueue();
+let scanLog = loadScanLog();
+let stats = { scanned: 0, remaining: 0, total: 0 };
+let scannerLiveTimer = null;
+let scannerLiveInFlight = false;
+
+// ═══════════════════════════════════════════════════════════
+//  INITIALISATION SUPABASE
+// ═══════════════════════════════════════════════════════════
+function initSupabase() {
+  try {
+    supabaseClient = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false
+      }
+    });
+
+    // Temps réel : écouter les mises à jour des stats
+    supabaseClient.channel('bracelets_realtime')
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'bracelets' },
+        () => refreshScannerLive('LIVE BRACELET')
+      )
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'scan_logs' },
+        () => refreshScannerLive('LIVE SCAN')
+      )
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') setLiveText('LIVE CONNECTE');
+      });
+  } catch(e) {
+    console.error('Supabase init failed:', e);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  AUTHENTIFICATION
+// ═══════════════════════════════════════════════════════════
+async function handleLogin() {
+  const email = document.getElementById('loginEmail').value.trim();
+  const pass  = document.getElementById('loginPassword').value;
+  const btn   = document.getElementById('loginBtn');
+  const errEl = document.getElementById('loginError');
+
+  errEl.textContent = '';
+
+  if (!email || !pass) {
+    errEl.textContent = 'Entrez votre email et votre mot de passe';
+    return;
+  }
+
+  if (!supabaseClient) {
+    errEl.textContent = 'Connexion au service indisponible. Rechargez la page.';
+    return;
+  }
+
+  btn.textContent = 'CONNEXION...';
+  btn.disabled = true;
+
+  try {
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+
+    if (error) throw error;
+
+    currentUser = data.user;
+    staffId = `staff_${currentUser.id.slice(0, 8)}`;
+
+    document.getElementById('staffBadge').textContent = email.split('@')[0].toUpperCase();
+    document.getElementById('loginModal').classList.add('hidden');
+
+    await fetchStats();
+    setOnline(navigator.onLine);
+    startScannerLive();
+    syncOfflineQueue(); // Sync auto au login
+
+  } catch(e) {
+    errEl.textContent = 'Identifiants incorrects ou accès refusé';
+    btn.textContent = 'CONNEXION';
+    btn.disabled = false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SCANNER QR CODE
+// ═══════════════════════════════════════════════════════════
+async function startScanner() {
+  if (isScanning) return;
+
+  const hint = document.getElementById('scannerHint');
+  const reader = document.getElementById('qr-reader');
+  if (hint) hint.textContent = 'Demarrage camera...';
+
+  try {
+    stopCameraTracks();
+    reader.querySelectorAll('video').forEach(video => video.remove());
+
+    const video = document.createElement('video');
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('autoplay', 'true');
+    video.muted = true;
+    reader.prepend(video);
+
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: selectedFacingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 },
+        focusMode: 'continuous'
+      },
+      audio: false
+    });
+
+    video.srcObject = cameraStream;
+    await video.play();
+
+    isScanning = true;
+    frameCounter = 0;
+    initQrDetector();
+    document.getElementById('btnStart').disabled = true;
+    document.getElementById('btnStop').disabled = false;
+    if (hint) hint.textContent = 'Camera active. Visez le QR, puis rapprochez/eloignez lentement.';
+    scanCameraFrame(video);
+  } catch(err) {
+    stopCameraTracks();
+    isScanning = false;
+    if (hint) hint.textContent = `Camera indisponible: ${err.message || err.name || 'permission refusee'}`;
+    showResult('invalid', '✕', 'ERREUR CAMÉRA', err.message || 'Accès caméra refusé');
+  }
+}
+
+function stopScanner() {
+  if (!isScanning) return;
+  isScanning = false;
+  if (scanLoopId) {
+    window.clearTimeout(scanLoopId);
+    scanLoopId = null;
+  }
+  stopCameraTracks();
+  document.getElementById('btnStart').disabled = false;
+  document.getElementById('btnStop').disabled = true;
+  document.getElementById('scannerHint').textContent = 'Appuyez sur demarrer, puis placez le QR code bien net dans le cadre.';
+}
+
+function stopCameraTracks() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+  }
+}
+
+function initQrDetector() {
+  if (!qrDetector && 'BarcodeDetector' in window) {
+    try {
+      qrDetector = new BarcodeDetector({ formats: ['qr_code'] });
+    } catch(e) {
+      qrDetector = null;
+    }
+  }
+}
+
+async function scanCameraFrame(video) {
+  if (!isScanning) return;
+
+  try {
+    const token = await decodeQrFromVideo(video);
+    if (token) {
+      await onQrSuccess(token);
+      if (isScanning) {
+        window.setTimeout(() => scanCameraFrame(video), CONFIG.SCAN_COOLDOWN_MS);
+      }
+      return;
+    }
+
+    if (frameCounter % 45 === 0) {
+      document.getElementById('scannerHint').textContent =
+        'Toujours en recherche... augmentez la luminosite du PC, zoomez le QR, evitez les reflets.';
+    }
+  } catch(e) {
+    document.getElementById('scannerHint').textContent =
+      `Lecture camera impossible: ${e.message || e.name || 'erreur inconnue'}`;
+  }
+
+  scanLoopId = window.setTimeout(() => scanCameraFrame(video), 80);
+}
+
+async function decodeQrFromVideo(video) {
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) {
+    return null;
+  }
+
+  frameCounter++;
+
+  if (qrDetector && frameCounter % 2 === 0) {
+    try {
+      const codes = await qrDetector.detect(video);
+      if (codes.length && codes[0].rawValue) return codes[0].rawValue;
+    } catch(e) {
+      // jsQR below is the cross-browser fallback.
+    }
+  }
+
+  if (typeof jsQR !== 'function') {
+    document.getElementById('scannerHint').textContent = 'Lecteur QR non charge. Utilisez PHOTO QR ou rechargez la page.';
+    return null;
+  }
+
+  scanCanvas = scanCanvas || document.createElement('canvas');
+  scanContext = scanContext || scanCanvas.getContext('2d', { willReadFrequently: true });
+
+  const sourceSize = Math.floor(Math.min(video.videoWidth, video.videoHeight) * 0.82);
+  const sourceX = Math.floor((video.videoWidth - sourceSize) / 2);
+  const sourceY = Math.floor((video.videoHeight - sourceSize) / 2);
+  const targetSize = 520;
+  scanCanvas.width = targetSize;
+  scanCanvas.height = targetSize;
+  scanContext.drawImage(video, sourceX, sourceY, sourceSize, sourceSize, 0, 0, targetSize, targetSize);
+
+  const context = scanContext;
+  const imageData = context.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+  const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+    inversionAttempts: 'attemptBoth'
+  });
+
+  return decoded ? decoded.data : null;
+}
+
+async function switchCamera() {
+  selectedFacingMode = selectedFacingMode === 'environment' ? 'user' : 'environment';
+  if (isScanning) {
+    stopScanner();
+    await startScanner();
+  }
+}
+
+function scanQrImageFile(event) {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+
+  const hint = document.getElementById('scannerHint');
+  const image = new Image();
+  image.onload = () => {
+    scanCanvas = scanCanvas || document.createElement('canvas');
+    const context = scanCanvas.getContext('2d', { willReadFrequently: true });
+    scanCanvas.width = image.naturalWidth;
+    scanCanvas.height = image.naturalHeight;
+    context.drawImage(image, 0, 0);
+
+    const imageData = context.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+    const decoded = typeof jsQR === 'function'
+      ? jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' })
+      : null;
+
+    URL.revokeObjectURL(image.src);
+    if (decoded && decoded.data) {
+      onQrSuccess(decoded.data);
+    } else {
+      hint.textContent = 'QR non lu dans la photo. Recadrez plus pres ou utilisez MANUEL.';
+      showResult('invalid', '✕', 'QR NON LISIBLE', 'Essayez une photo plus nette ou le bouton manuel');
+    }
+  };
+  image.onerror = () => {
+    hint.textContent = 'Impossible de lire cette image.';
+  };
+  image.src = URL.createObjectURL(file);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  TRAITEMENT D'UN SCAN
+// ═══════════════════════════════════════════════════════════
+async function onQrSuccess(token) {
+  const cleanToken = normalizeToken(token);
+  const now = Date.now();
+
+  if (!isBraceletToken(cleanToken)) {
+    document.getElementById('scannerHint').textContent = 'QR ignore: ce code ne correspond pas a un bracelet AWOYO.';
+    return;
+  }
+
+  if (cleanToken === lastTokenValue && now - lastTokenSeenAt < CONFIG.SAME_QR_IGNORE_MS) {
+    document.getElementById('scannerHint').textContent = 'Même QR déjà lu. Retirez-le du cadre pour scanner le suivant.';
+    return;
+  }
+
+  lastTokenValue = cleanToken;
+  lastTokenSeenAt = now;
+  document.getElementById('scannerHint').textContent = 'QR bracelet detecte. Verification en cours...';
+
+  // Anti-double-déclenchement
+  if (now - lastScanTime < CONFIG.SCAN_COOLDOWN_MS) return;
+  lastScanTime = now;
+
+  // Vibration haptic
+  if (navigator.vibrate) navigator.vibrate(80);
+
+  showResult('pending', '⟳', 'VÉRIFICATION...', 'Interrogation de la base de données');
+
+  if (isOnline) {
+    await processScanOnline(cleanToken);
+  } else {
+    processScanOffline(cleanToken);
+  }
+}
+
+// ── SCAN EN LIGNE ──────────────────────────────────────────
+async function processScanOnline(token, isRetry = false) {
+  for (let attempt = 1; attempt <= CONFIG.RETRY_ATTEMPTS; attempt++) {
+    try {
+      const { data, error } = await supabaseClient.rpc('scan_bracelet', {
+        p_token:    token,
+        p_staff_id: staffId
+      });
+
+      if (error) throw error;
+
+      handleScanResult(data, token);
+      return;
+
+    } catch(e) {
+      if (isSupabaseSchemaError(e)) {
+        showResult('invalid', '!', 'SUPABASE À CORRIGER', 'Colonne UUID: appliquez supabase_fix_scan_bracelet.sql');
+        document.getElementById('scannerHint').textContent = 'La fonction Supabase scan_bracelet doit caster bracelet_uid en UUID.';
+        return;
+      }
+
+      if (attempt === CONFIG.RETRY_ATTEMPTS) {
+        if (!navigator.onLine || isNetworkError(e)) {
+          console.warn('Réseau défaillant, bascule offline:', e);
+          processScanOffline(token);
+          return;
+        }
+
+        showResult('invalid', '!', 'ERREUR SERVEUR', e.message || 'Validation impossible pour le moment');
+        document.getElementById('scannerHint').textContent = 'Erreur Supabase. Le scan n’a pas ete mis en hors-ligne.';
+        return;
+      }
+      await sleep(CONFIG.RETRY_DELAY_MS * attempt);
+    }
+  }
+}
+
+// ── SCAN HORS LIGNE (mode dégradé) ────────────────────────
+function processScanOffline(token) {
+  if (!isBraceletToken(token)) {
+    document.getElementById('scannerHint').textContent = 'QR ignore: code bracelet invalide.';
+    return;
+  }
+
+  // Vérification locale d'abord (scans de cette session)
+  const localDuplicate = offlineQueue.find(q => q.token === token);
+
+  if (localDuplicate) {
+    handleScanResult({
+      status: 'DUPLICATE',
+      message: 'Doublon détecté localement',
+      first_scan_at: localDuplicate.scanned_at
+    }, token);
+    return;
+  }
+
+  // Ajouter à la file d'attente
+  const entry = {
+    token,
+    scanned_at: new Date().toISOString(),
+    staff_id: staffId,
+    synced: false
+  };
+
+  offlineQueue.push(entry);
+  localStorage.setItem('offline_queue', JSON.stringify(offlineQueue));
+
+  handleScanResult({
+    status: 'OFFLINE_QUEUED',
+    message: 'Enregistré localement (hors ligne)',
+    bracelet_num: null
+  }, token);
+
+  updateQueueUI();
+}
+
+// ── AFFICHAGE DU RÉSULTAT ──────────────────────────────────
+function handleScanResult(result, token) {
+  const { status, message, bracelet_num, first_scan_at, note } = result;
+  const scanTime = new Date().toLocaleTimeString('fr-FR');
+  const checksum = token ? token.slice(-8) : '—';
+
+  switch(status) {
+    case 'VALID':
+      updateStatsImmediately('VALID');
+      if (note === 'multi_print_warning') {
+        // Display the assigned slot number for multi-entry tickets
+        const assignedSlotNum = result.assigned_slot_number ? ` (Slot #${result.assigned_slot_number})` : '';
+        showResult('duplicate', '⚠', 'MARQUER LE TICKET',
+          `B-${String(bracelet_num).padStart(4,'0')}${assignedSlotNum} • ${message}`
+        );
+        flashBody('invalid'); // Flash orange/rouge pour attirer l'attention
+      } else {
+        showResult('valid', '✓', 'ACCÈS AUTORISÉ', `B-${String(bracelet_num).padStart(4,'0')} • ${scanTime} • code ${checksum}`);
+        flashBody('valid');
+      }
+      addToLog('valid', bracelet_num);
+      fetchStats();
+      break;
+
+    case 'DUPLICATE':
+      const when = first_scan_at
+        ? `1er scan: ${new Date(first_scan_at).toLocaleTimeString('fr-FR')}`
+        : 'Heure inconnue';
+      showResult('invalid', '⚠', 'DOUBLON DÉTECTÉ', `${when} • code ${checksum}`);
+      flashBody('invalid');
+      addToLog('duplicate', bracelet_num);
+      fetchStats();
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 100]);
+      break;
+
+    case 'LIMIT_REACHED':
+      showResult('invalid', '🛑', 'LIMITE ATTEINTE', 'Le nombre maximum de 1090 tickets scannés a été atteint.');
+      flashBody('invalid');
+      addToLog('invalid', bracelet_num);
+      fetchStats();
+      break;
+
+    case 'INVALID':
+      showResult('invalid', '✕', 'QR NON TROUVÉ', `Code: ${checksum}. Si c'est le ticket 1083, vérifiez la saisie manuelle.`);
+      document.getElementById('scannerHint').textContent = 'QR lu correctement, mais absent de la table bracelets.';
+      flashBody('invalid');
+      addToLog('invalid', null);
+      fetchStats();
+      break;
+
+    case 'OFFLINE_QUEUED':
+      showResult('duplicate', '⏳', 'HORS LIGNE', `Enregistré localement • ${scanTime} • code ${checksum}`);
+      break;
+  }
+}
+
+function updateStatsImmediately(status) {
+  // Stats are now complex and best fetched from the backend views
+  // after any change.
+  fetchStats();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  SYNCHRONISATION FILE OFFLINE
+// ═══════════════════════════════════════════════════════════
+async function syncOfflineQueue() {
+  if (!isOnline || offlineQueue.length === 0 || !supabaseClient) return;
+
+  const pending = offlineQueue.filter(q => !q.synced);
+  if (pending.length === 0) return;
+
+  let synced = 0;
+  for (const entry of pending) {
+    try {
+      await supabaseClient.rpc('scan_bracelet', {
+        p_token:    entry.token,
+        p_staff_id: entry.staff_id
+      });
+      entry.synced = true;
+      synced++;
+    } catch(e) {
+      // Keep in queue
+    }
+  }
+
+  offlineQueue = offlineQueue.filter(q => !q.synced);
+  localStorage.setItem('offline_queue', JSON.stringify(offlineQueue));
+
+  updateQueueUI();
+  if (synced > 0) fetchStats();
+  console.log(`Sync: ${synced}/${pending.length} entrées synchronisées`);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  STATISTIQUES TEMPS RÉEL
+// ═══════════════════════════════════════════════════════════
+async function fetchStats() {
+  if (!supabaseClient) return;
+  try {
+    const { data, error } = await supabaseClient
+      .from('dashboard_stats')
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      await fetchBraceletStatsFallback();
+      return;
+    }
+
+    stats.scanned = Number(data.total_valid_scans ?? 0);
+    stats.total = Number(data.total_bracelets ?? 0);
+    stats.remaining = Number(data.unique_bracelets_scanned_at_least_once ?? Math.max(stats.total - stats.scanned, 0));
+
+    if (!stats.total || data.remaining_entries == null) {
+      await fetchBraceletStatsFallback();
+      return;
+    }
+
+    renderStats(data.fill_rate_percent);
+
+  } catch(e) {
+    console.warn('Stats fetch failed:', e);
+    await fetchBraceletStatsFallback();
+  }
+}
+
+async function fetchBraceletStatsFallback() {
+  const [{ count: total }, { count: scanned }] = await Promise.all([
+    supabaseClient.from('bracelets').select('uid', { count: 'exact', head: true }),
+    supabaseClient.from('bracelets').select('uid', { count: 'exact', head: true }).eq('scanned', true)
+  ]);
+
+  stats.total = Number(total || 0);
+  stats.scanned = Number(scanned || 0);
+  stats.remaining = Math.max(stats.total - stats.scanned, 0);
+  renderStats();
+}
+
+function renderStats(fillRateFromView = null) {
+  const rate = fillRateFromView != null
+    ? Number(fillRateFromView)
+    : stats.total > 0
+    ? Math.round((stats.scanned / stats.total) * 100)
+    : null;
+
+  document.getElementById('statScanned').textContent = stats.scanned;
+  document.getElementById('statRemaining').textContent = stats.total > 0 ? stats.remaining : '—';
+  document.getElementById('statRate').textContent = rate != null ? `${rate}%` : '—';
+}
+
+function startScannerLive() {
+  if (scannerLiveTimer) return;
+  refreshScannerLive('LIVE');
+  scannerLiveTimer = window.setInterval(() => refreshScannerLive('AUTO LIVE'), CONFIG.LIVE_REFRESH_MS);
+}
+
+async function refreshScannerLive(label = 'LIVE') {
+  if (!supabaseClient || scannerLiveInFlight) return;
+
+  scannerLiveInFlight = true;
+  setLiveText(label);
+  try {
+    await Promise.all([
+      fetchStats(),
+      fetchRecentGlobalLogs()
+    ]);
+    setLiveText(`MAJ ${new Date().toLocaleTimeString('fr-FR')}`);
+  } finally {
+    scannerLiveInFlight = false;
+  }
+}
+
+async function fetchRecentGlobalLogs() {
+  const data = await fetchAllGlobalLogs();
+
+  if (!data || data.length === 0) {
+    scanLog = [];
+    renderLogList();
+    return;
+  }
+
+  scanLog = data.map(row => ({
+    status: String(row.status || '').toLowerCase(),
+    label: formatBraceletLabel(row),
+    time: row.scanned_at
+      ? new Date(row.scanned_at).toLocaleString('fr-FR', {
+          day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'
+        })
+      : '--:--:--'
+  }));
+
+  saveScanLog();
+  renderLogList();
+}
+
+async function fetchAllGlobalLogs() {
+  const rows = [];
+  for (let from = 0; from < CONFIG.MAX_LOG_ROWS; from += CONFIG.LOG_PAGE_SIZE) {
+    const to = from + CONFIG.LOG_PAGE_SIZE - 1;
+    const { data, error } = await supabaseClient
+      .from('scan_logs')
+      .select('scanned_at, bracelet_uid, status, scanned_by')
+      .order('scanned_at', { ascending: false })
+      .range(from, to);
+
+    if (error) {
+      console.warn('Historique fetch failed:', error);
+      return rows.length ? rows : null;
+    }
+
+    rows.push(...(data || []));
+    if (!data || data.length < CONFIG.LOG_PAGE_SIZE) break;
+  }
+
+  return attachBraceletNumbers(rows);
+}
+
+async function attachBraceletNumbers(rows) {
+  const uids = [...new Set(rows.map(row => row.bracelet_uid).filter(Boolean))];
+  if (uids.length === 0) return rows;
+
+  const braceletMap = new Map();
+  for (let i = 0; i < uids.length; i += CONFIG.LOG_PAGE_SIZE) {
+    const batch = uids.slice(i, i + CONFIG.LOG_PAGE_SIZE);
+    const { data, error } = await supabaseClient
+      .from('bracelets')
+      .select('uid, bracelet_num')
+      .in('uid', batch);
+
+    if (error) {
+      console.warn('Bracelet lookup failed:', error);
+      return rows;
+    }
+
+    (data || []).forEach(row => braceletMap.set(row.uid, row.bracelet_num));
+  }
+
+  return rows.map(row => ({
+    ...row,
+    bracelet_num: braceletMap.get(row.bracelet_uid) || null
+  }));
+}
+
+function formatBraceletLabel(row) {
+  const status = String(row.status || '').toUpperCase();
+  const prefix = row.bracelet_num
+    ? `B-${String(row.bracelet_num).padStart(4, '0')}`
+    : row.bracelet_uid
+    ? row.bracelet_uid
+    : 'CODE INVALIDE';
+
+  return `${prefix} • ${status || 'SCAN'}`;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UI HELPERS
+// ═══════════════════════════════════════════════════════════
+function showResult(type, icon, label, detail) {
+  const panel  = document.getElementById('resultPanel');
+  const iconEl = document.getElementById('resultIcon');
+  const labelEl= document.getElementById('resultLabel');
+  const detailEl= document.getElementById('resultDetail');
+
+  panel.classList.remove('hidden');
+  iconEl.className  = `result-icon ${type === 'pending' ? 'valid' : type}`;
+  iconEl.textContent = icon;
+  labelEl.className = `result-label ${type === 'pending' ? '' : type}`;
+  labelEl.textContent = label;
+  detailEl.textContent = detail;
+}
+
+function flashBody(type) {
+  document.body.classList.remove('flash-valid', 'flash-invalid');
+  void document.body.offsetWidth; // Force reflow
+  document.body.classList.add(`flash-${type}`);
+}
+
+function addToLog(status, braceletNum) {
+  const now = new Date().toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  const label = braceletNum ? `B-${String(braceletNum).padStart(4,'0')}` : 'CODE INVALIDE';
+
+  scanLog.unshift({ status, label, time: now });
+  if (scanLog.length > 20) scanLog.pop();
+  saveScanLog();
+  renderLogList();
+}
+
+function renderLogList() {
+  const listEl = document.getElementById('logList');
+  if (scanLog.length === 0) {
+    listEl.innerHTML = `<div style="padding:20px;text-align:center;font-family:var(--mono);font-size:11px;color:var(--text-dim)">Aucun scan effectué</div>`;
+    document.getElementById('logCount').textContent = '0 scans';
+    return;
+  }
+
+  listEl.innerHTML = scanLog.map(s => `
+    <div class="log-item">
+      <div class="log-dot ${s.status}"></div>
+      <span class="log-bracelet">${escapeHtml(s.label)}</span>
+      <span class="log-time">${escapeHtml(s.time)}</span>
+    </div>
+  `).join('');
+
+  document.getElementById('logCount').textContent = `${scanLog.length} scans`;
+}
+
+function loadScanLog() {
+  try {
+    const savedLog = JSON.parse(localStorage.getItem('scanner_recent_log') || '[]');
+    return Array.isArray(savedLog) ? savedLog.slice(0, 500) : [];
+  } catch(e) {
+    return [];
+  }
+}
+
+function saveScanLog() {
+  localStorage.setItem('scanner_recent_log', JSON.stringify(scanLog.slice(0, 500)));
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[char]));
+}
+
+function setLiveText(text) {
+  const statusText = document.getElementById('statusText');
+  if (statusText && isOnline) statusText.textContent = text;
+}
+
+function updateQueueUI() {
+  offlineQueue = offlineQueue.filter(q => q && !q.synced && isBraceletToken(q.token));
+  localStorage.setItem('offline_queue', JSON.stringify(offlineQueue));
+
+  const count = offlineQueue.filter(q => !q.synced).length;
+  const card  = document.getElementById('queueCard');
+  card.classList.toggle('visible', count > 0);
+  document.getElementById('queueCount').textContent = count;
+  document.getElementById('queueInfo').textContent  =
+    `${count} scan(s) en attente • Connectez-vous au réseau pour synchroniser`;
+}
+
+function setOnline(online) {
+  isOnline = online;
+  const pill = document.getElementById('statusPill');
+  const text = document.getElementById('statusText');
+  pill.className = `status-pill ${online ? 'online' : 'offline'}`;
+  text.textContent = online ? 'EN LIGNE' : 'HORS LIGNE';
+  if (online) syncOfflineQueue();
+}
+
+function showManualInput() {
+  const token = prompt('Entrer le code QR manuellement:');
+  if (token && token.trim()) onQrSuccess(token.trim());
+}
+
+function normalizeToken(token) {
+  return String(token || '').trim();
+}
+
+function isBraceletToken(token) {
+  return BRACELET_TOKEN_REGEX.test(normalizeToken(token));
+}
+
+function loadOfflineQueue() {
+  try {
+    const savedQueue = JSON.parse(localStorage.getItem('offline_queue') || '[]');
+    const validQueue = Array.isArray(savedQueue)
+      ? savedQueue.filter(q => q && !q.synced && isBraceletToken(q.token))
+      : [];
+    localStorage.setItem('offline_queue', JSON.stringify(validQueue));
+    return validQueue;
+  } catch(e) {
+    localStorage.removeItem('offline_queue');
+    return [];
+  }
+}
+
+function isNetworkError(error) {
+  const message = String(error && error.message ? error.message : error || '').toLowerCase();
+  return message.includes('failed to fetch')
+    || message.includes('network')
+    || message.includes('load failed')
+    || message.includes('timeout')
+    || message.includes('offline');
+}
+
+function isSupabaseSchemaError(error) {
+  const message = String(error && error.message ? error.message : error || '').toLowerCase();
+  return message.includes('bracelet_uid')
+    && message.includes('uuid')
+    && (message.includes('text') || message.includes('character varying'));
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// ═══════════════════════════════════════════════════════════
+//  NETWORK LISTENERS
+// ═══════════════════════════════════════════════════════════
+window.addEventListener('online',  () => setOnline(true));
+window.addEventListener('offline', () => setOnline(false));
+
+function bindLoginControls() {
+  const loginBtn = document.getElementById('loginBtn');
+  const loginEmail = document.getElementById('loginEmail');
+  const loginPassword = document.getElementById('loginPassword');
+
+  loginBtn.addEventListener('click', handleLogin);
+  [loginEmail, loginPassword].forEach(input => {
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') handleLogin();
+    });
+  });
+}
+
+function lockScannerSession() {
+  currentUser = null;
+  staffId = null;
+  stopScanner();
+
+  const modal = document.getElementById('loginModal');
+  const badge = document.getElementById('staffBadge');
+  const btn = document.getElementById('loginBtn');
+  const password = document.getElementById('loginPassword');
+  const error = document.getElementById('loginError');
+
+  if (modal) modal.classList.remove('hidden');
+  if (badge) badge.textContent = 'NON CONNECTÉ';
+  if (btn) {
+    btn.textContent = 'CONNEXION';
+    btn.disabled = false;
+  }
+  if (password) password.value = '';
+  if (error) error.textContent = '';
+}
+
+function bindScannerExitLock() {
+  window.addEventListener('pagehide', lockScannerSession);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) lockScannerSession();
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BOOT
+// ═══════════════════════════════════════════════════════════
+(function boot() {
+  bindLoginControls();
+  bindScannerExitLock();
+  initSupabase();
+  updateQueueUI();
+  renderLogList();
+})();
+</script>
+</body>
+</html>
